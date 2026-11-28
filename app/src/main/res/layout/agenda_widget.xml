@@ -1,0 +1,23 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="@drawable/agenda_widget_background"
+    android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <LinearLayout android:id="@+id/agenda_open" android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical" android:padding="4dp">
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/agenda_widget_title" android:textSize="17sp" android:textStyle="bold" android:textColor="#2D6A4F" />
+            <TextView android:id="@+id/agenda_range" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="@string/agenda_widget_description" android:textSize="12sp" android:textColor="#68736D" android:layout_marginTop="3dp" />
+        </LinearLayout>
+        <TextView android:id="@+id/agenda_refresh" android:layout_width="48dp" android:layout_height="48dp"
+            android:text="↻" android:textSize="28sp" android:textColor="#2D6A4F" android:gravity="center"
+            android:contentDescription="@string/agenda_refresh" />
+    </LinearLayout>
+    <ListView android:id="@+id/agenda_list" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:divider="@android:color/transparent" android:dividerHeight="2dp"
+        android:scrollbars="vertical" android:clipToPadding="false" android:paddingBottom="8dp" />
+    <TextView android:id="@+id/agenda_loading" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="@string/agenda_loading" android:textSize="14sp" android:textColor="#68736D" android:padding="12dp" />
+</LinearLayout>

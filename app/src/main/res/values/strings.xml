@@ -1,3 +1,17 @@
 <resources>
     <string name="app_name">TaskNotes Companion</string>
+    <string name="agenda_widget_title">TaskNotes Agenda</string>
+    <string name="agenda_widget_description">Today, previous 2 weeks and next 2 weeks</string>
+    <string name="agenda_refresh">Refresh agenda</string>
+    <string name="agenda_today">TODAY</string>
+    <string name="agenda_next">NEXT 2 WEEKS</string>
+    <string name="agenda_previous">PREVIOUS 2 WEEKS</string>
+    <string name="agenda_empty_today">No events today</string>
+    <string name="agenda_empty_next">No events in the next 2 weeks</string>
+    <string name="agenda_empty_previous">No events in the previous 2 weeks</string>
+    <string name="agenda_loading">Loading agenda…</string>
+    <string name="agenda_setup">Open TaskNotes Companion to connect your vault</string>
+    <string name="agenda_all_day">All day</string>
+    <string name="agenda_done">Done</string>
+    <string name="agenda_alarm">Alarm</string>
 </resources>

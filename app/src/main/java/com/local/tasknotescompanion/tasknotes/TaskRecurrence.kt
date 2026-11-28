@@ -57,6 +57,11 @@ class TaskRecurrence {
     fun complete(task: TaskRecord, config: TaskMappingConfig, now: LocalDateTime): TaskRecord? {
         if (task.recurrence?.rrule == null) return null
         val date = task.occurrenceDate ?: task.scheduled ?: now.toLocalDate()
+        if (date in instanceDates(task, "complete_instances")) {
+            // Opening an old widget occurrence must not move the series backward
+            // if its Complete action is pressed again.
+            return task.copy(occurrenceDate = null)
+        }
         val history = instanceDates(task, "complete_instances") + date
         val raw = task.frontmatter.raw.toMutableMap().apply {
             put("complete_instances", history.sorted().map { it.toString() })

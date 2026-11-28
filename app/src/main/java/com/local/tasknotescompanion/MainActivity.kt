@@ -147,13 +147,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class RequestedTask(val id: String?, val path: String?)
+private data class RequestedTask(val id: String?, val path: String?, val occurrenceDate: LocalDate? = null)
 
 private fun Intent.taskToOpen(): RequestedTask? {
     return if (action == ReminderScheduler.ACTION_OPEN_TASK) {
         RequestedTask(
             id = getStringExtra(ReminderScheduler.EXTRA_TASK_ID),
             path = getStringExtra(ReminderScheduler.EXTRA_TASK_PATH),
+            occurrenceDate = getStringExtra(com.local.tasknotescompanion.widget.AgendaWidgetProvider.EXTRA_OCCURRENCE_DATE)
+                ?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
         )
     } else {
         null
@@ -247,13 +249,13 @@ class MainViewModel(private val app: TaskNotesApp) : ViewModel() {
     }
     fun openSettings(open: Boolean) { settingsOpen.value = open }
 
-    fun openTask(taskId: String?, taskPath: String?) {
+    fun openTask(taskId: String?, taskPath: String?, occurrenceDate: LocalDate? = null) {
         viewModelScope.launch {
             val task = indexedTasks.value.firstOrNull { it.id == taskId || (taskPath != null && it.path == taskPath) }
                 ?: app.repository.findTask(taskId, taskPath)
             if (task != null) {
                 settingsOpen.value = false
-                editing.value = task
+                editing.value = if (task.recurrence != null && occurrenceDate != null) task.copy(occurrenceDate = occurrenceDate) else task
             } else {
                 message.value = "Task not found"
             }
@@ -418,7 +420,7 @@ private fun TaskNotesAppUi(requestedTask: RequestedTask?, onTaskRequestConsumed:
 
     LaunchedEffect(requestedTask) {
         requestedTask?.let {
-            viewModel.openTask(it.id, it.path)
+            viewModel.openTask(it.id, it.path, it.occurrenceDate)
             onTaskRequestConsumed()
         }
     }
@@ -1023,6 +1025,9 @@ private fun EditorScreen(
         },
     ) { padding ->
         LazyColumn(Modifier.padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            task.occurrenceDate?.let { date ->
+                item { Text("Occurrence: ${date.format(DateTimeFormatter.ofPattern("EEE d MMM yyyy"))}", style = MaterialTheme.typography.labelLarge) }
+            }
             item { OutlinedTextField(title, { title = it }, label = { Text(config.titleField) }, modifier = Modifier.fillMaxWidth()) }
             item { PhoneOnlyAlarmToggle(phoneOnlyAlarm) { phoneOnlyAlarm = it } }
             item { OutlinedTextField(status, { status = it }, label = { Text(config.statusField) }, modifier = Modifier.fillMaxWidth()) }

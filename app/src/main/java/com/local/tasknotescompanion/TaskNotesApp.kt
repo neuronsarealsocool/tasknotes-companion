@@ -22,8 +22,16 @@ import java.time.Duration
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import com.local.tasknotescompanion.widget.AgendaWidgetProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class TaskNotesApp : Application() {
+    private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var widgetUpdates: Job? = null
     lateinit var database: AppDatabase
         private set
     lateinit var mappingStore: TaskMappingStore
@@ -47,7 +55,17 @@ class TaskNotesApp : Application() {
         createNotificationChannel()
         scheduleBackgroundScan()
         scheduleDailySummary()
+        if (AgendaWidgetProvider.hasWidgets(this)) startWidgetUpdates()
     }
+
+    fun startWidgetUpdates() {
+        if (widgetUpdates?.isActive == true) return
+        widgetUpdates = widgetScope.launch {
+            repository.observeTasks().collect { AgendaWidgetProvider.refreshAll(this@TaskNotesApp) }
+        }
+    }
+
+    fun stopWidgetUpdates() { widgetUpdates?.cancel(); widgetUpdates = null }
 
     private fun createNotificationChannel() {
         val channel = NotificationChannel(

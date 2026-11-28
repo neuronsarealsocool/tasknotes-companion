@@ -39,3 +39,7 @@ Web addresses in reminder overlay titles and notification notes are clickable. O
 Opening a reminder link, Dismiss, and Complete sync a dismissal to TaskNotes desktop 4.14.6 or later through the task note in your synced vault. Matching desktop overlays close after sync arrives; future reminder times remain available.
 
 With TaskNotes desktop 4.14.7 or later, reminder links, Dismiss, and Complete sync in both directions. Active phone reminders watch their task note while visible, closing after a desktop dismissal or completion reaches the vault.
+
+## Home-screen agenda widget
+
+Add **TaskNotes Agenda** from your launcher widget picker. It shows Today, the next 14 days, and the previous 14 days in one scrollable list. Recurring occurrences and completed history are included; skipped instances are hidden. Tap an event to edit it, or use the refresh button to rescan the vault. The widget updates when tasks change and periodically in the background, and can be resized.
