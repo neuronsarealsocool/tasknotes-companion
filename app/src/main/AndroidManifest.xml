@@ -26,6 +26,13 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".QuickAddActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:taskAffinity="${applicationId}.quickadd"
+            android:theme="@style/Theme.TaskNotesCompanion.QuickAdd" />
+        <activity
             android:name=".RichReminderActivity"
             android:excludeFromRecents="true"
             android:exported="false"

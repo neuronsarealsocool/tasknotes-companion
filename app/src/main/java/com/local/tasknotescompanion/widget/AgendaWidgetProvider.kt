@@ -12,6 +12,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.local.tasknotescompanion.MainActivity
+import com.local.tasknotescompanion.QuickAddActivity
 import com.local.tasknotescompanion.R
 import com.local.tasknotescompanion.TaskNotesApp
 import com.local.tasknotescompanion.notifications.ReminderScheduler
@@ -66,6 +67,10 @@ class AgendaWidgetProvider : AppWidgetProvider() {
                     Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                 views.setOnClickPendingIntent(R.id.agenda_open, open)
+                views.setOnClickPendingIntent(R.id.agenda_add, PendingIntent.getActivity(context, id + 200000,
+                    Intent(context, QuickAddActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 views.setOnClickPendingIntent(R.id.agenda_refresh, PendingIntent.getBroadcast(context, id,
                     Intent(context, AgendaWidgetProvider::class.java).setAction(ACTION_REFRESH),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))

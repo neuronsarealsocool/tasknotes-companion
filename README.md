@@ -43,3 +43,5 @@ With TaskNotes desktop 4.14.7 or later, reminder links, Dismiss, and Complete sy
 ## Home-screen agenda widget
 
 Add **TaskNotes Agenda** from your launcher widget picker. It shows Today, the next 14 days, and the previous 14 days in one scrollable list. Recurring occurrences and completed history are included; skipped instances are hidden. Tap an event to edit it, or use the refresh button to rescan the vault. The widget updates when tasks change and periodically in the background, and can be resized.
+
+The agenda header **+** button opens the same full Quick Add dialog as a popup over your home screen. Create returns to the widget; Edit saves and opens the task editor.

@@ -3,6 +3,7 @@
     <string name="agenda_widget_title">TaskNotes Agenda</string>
     <string name="agenda_widget_description">Today, previous 2 weeks and next 2 weeks</string>
     <string name="agenda_refresh">Refresh agenda</string>
+    <string name="agenda_quick_add">Quick Add task</string>
     <string name="agenda_today">TODAY</string>
     <string name="agenda_next">NEXT 2 WEEKS</string>
     <string name="agenda_previous">PREVIOUS 2 WEEKS</string>

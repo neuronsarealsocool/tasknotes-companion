@@ -11,6 +11,9 @@
             <TextView android:id="@+id/agenda_range" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:text="@string/agenda_widget_description" android:textSize="12sp" android:textColor="#68736D" android:layout_marginTop="3dp" />
         </LinearLayout>
+        <TextView android:id="@+id/agenda_add" android:layout_width="48dp" android:layout_height="48dp"
+            android:text="+" android:textSize="28sp" android:textColor="#2D6A4F" android:gravity="center"
+            android:contentDescription="@string/agenda_quick_add" />
         <TextView android:id="@+id/agenda_refresh" android:layout_width="48dp" android:layout_height="48dp"
             android:text="↻" android:textSize="28sp" android:textColor="#2D6A4F" android:gravity="center"
             android:contentDescription="@string/agenda_refresh" />

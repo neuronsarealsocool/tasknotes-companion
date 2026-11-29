@@ -584,12 +584,13 @@ private fun TaskListScreen(state: MainState, viewModel: MainViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuickAddDialog(
+internal fun QuickAddDialog(
     vaultPath: String,
     priorities: List<TaskPriority>,
     onCreatePriority: (String, String) -> TaskPriority,
     onDismiss: () -> Unit,
     onCreate: (QuickAddDraft, Boolean) -> Unit,
+    isSaving: Boolean = false,
 ) {
     val context = LocalContext.current
     val parser = remember { QuickAddParser() }
@@ -693,7 +694,7 @@ private fun QuickAddDialog(
     )
     val hasSingleDate = parsed.scheduled != null && parsed.due == null || parsed.due != null && parsed.scheduled == null
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Surface(
             tonalElevation = 6.dp,
             shape = MaterialTheme.shapes.medium,
@@ -851,12 +852,12 @@ private fun QuickAddDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    TextButton(onClick = onDismiss) {
+                    TextButton(onClick = onDismiss, enabled = !isSaving) {
                         Text("Cancel", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = { onCreate(finalDraft, true) },
-                        enabled = finalDraft.title.isNotBlank(),
+                        enabled = finalDraft.title.isNotBlank() && !isSaving,
                     ) {
                         Icon(Icons.Default.Edit, null)
                         Spacer(Modifier.width(6.dp))
@@ -864,11 +865,11 @@ private fun QuickAddDialog(
                     }
                     Button(
                         onClick = { onCreate(finalDraft, false) },
-                        enabled = finalDraft.title.isNotBlank(),
+                        enabled = finalDraft.title.isNotBlank() && !isSaving,
                     ) {
                         Icon(Icons.Default.Add, null)
                         Spacer(Modifier.width(6.dp))
-                        Text("Create", maxLines = 1)
+                        Text(if (isSaving) "Creating…" else "Create", maxLines = 1)
                     }
                 }
             }
