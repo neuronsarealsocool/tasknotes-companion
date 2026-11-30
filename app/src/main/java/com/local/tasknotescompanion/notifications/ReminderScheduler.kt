@@ -87,10 +87,10 @@ class ReminderScheduler(
                 supplied[row.id]?.takeIf { it.modifiedAt == row.modifiedAt } ?: row.toRecord()
             }
             val rows = current.flatMap { resolveRows(it) }
-            val currentIds = current.map { it.id }.toSet()
+            val openTaskIds = current.filterNot { it.isDone }.map { it.id }.toSet()
             scheduledDao.all().forEach {
                 cancelRow(it)
-                if (it.kind == "snooze" && it.taskId !in currentIds) scheduledDao.deleteById(it.id)
+                if (it.kind == "snooze" && it.taskId !in openTaskIds) scheduledDao.deleteById(it.id)
             }
             scheduledDao.replaceOrdinaryReminders(rows)
             armNextAlarmLocked()
