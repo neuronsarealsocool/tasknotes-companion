@@ -7,10 +7,43 @@ import com.local.tasknotescompanion.domain.ResolvedReminder
 import com.local.tasknotescompanion.domain.TaskRecord
 import com.local.tasknotescompanion.domain.alarmAlert
 import com.local.tasknotescompanion.domain.savedReminderOverlay
+import com.local.tasknotescompanion.domain.reminderDismissedThrough
+import com.local.tasknotescompanion.tasknotes.TaskRecurrence
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalDateTime
 import java.time.LocalTime
 
 class ReminderResolver {
+    /** Arm the next occurrence of each reminder, including offsets on either side of a series. */
+    fun resolveUpcoming(
+        task: TaskRecord,
+        preferences: NotificationPreferences,
+        now: LocalDateTime = LocalDateTime.now(),
+    ): List<ResolvedReminder> {
+        val resolved = resolve(task, preferences)
+        val origin = task.scheduled ?: task.due ?: return resolved
+        if (task.recurrence?.rrule == null || task.frontmatter.raw["recurrence_anchor"] == "completion") return resolved
+        val cutoff = LocalDateTime.ofInstant(Instant.ofEpochMilli(task.reminderDismissedThrough), ZoneId.systemDefault())
+        val after = maxOf(now, cutoff.plusNanos(1_000_000))
+        val absoluteIds = task.reminders.filterIsInstance<ReminderSpec.Absolute>().map { it.id }.toSet()
+        val recurrence = TaskRecurrence()
+        return resolved.mapNotNull { reminder ->
+            // Absolute timestamps and interval-until-completed reminders have their own clocks.
+            if (reminder.id in absoluteIds || reminder.repeatUntilCompleted) return@mapNotNull reminder
+            val offset = Duration.between(origin.atStartOfDay(), reminder.triggerAt)
+            var from = after.minus(offset).toLocalDate()
+            repeat(2) {
+                val date = recurrence.nextDate(task, from) ?: return@mapNotNull null
+                val trigger = date.atStartOfDay().plus(offset)
+                if (!trigger.isBefore(after)) return@mapNotNull reminder.copy(triggerAt = trigger)
+                from = date.plusDays(1)
+            }
+            null
+        }.sortedWith(compareBy<ResolvedReminder> { it.triggerAt }.thenBy { it.id })
+    }
+
     fun resolve(task: TaskRecord, preferences: NotificationPreferences): List<ResolvedReminder> {
         if (!preferences.remindersEnabled || task.isDone) return emptyList()
         val hasScheduledAtTimeReminder = task.reminders.any {

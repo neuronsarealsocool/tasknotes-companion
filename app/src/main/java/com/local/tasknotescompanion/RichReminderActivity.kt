@@ -210,10 +210,8 @@ class RichReminderActivity : ComponentActivity() {
         Thread {
             val app = applicationContext as TaskNotesApp
             runBlocking(Dispatchers.IO) {
-                runCatching { app.reminderScheduler.scheduleNextRepeatIfNeeded(intent) }
-                    .onFailure { Log.e(TAG, "Failed to schedule repeat reminder from rich activity", it) }
-                runCatching { app.database.scheduledNotificationDao().deleteById(scheduleId) }
-                    .onFailure { Log.e(TAG, "Failed to delete delivered rich reminder", it) }
+                runCatching { app.reminderScheduler.onReminderDelivered(intent) }
+                    .onFailure { Log.e(TAG, "Failed to advance delivered rich reminder $scheduleId", it) }
             }
         }.start()
     }

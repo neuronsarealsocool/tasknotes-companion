@@ -33,6 +33,9 @@ class VaultRepository(
     private val parser: TaskNoteParser = TaskNoteParser(),
 ) {
     private val writeMutex = Mutex()
+    private var lastScanFinishedAt = Long.MIN_VALUE
+    private var lastScanSignature = ""
+    private var lastScanCount = 0
 
     fun observeTasks(): Flow<List<TaskRecord>> = dao.observeAll()
         .map { rows -> rows.mapNotNull { readTask(it) } }
@@ -64,8 +67,22 @@ class VaultRepository(
     }
 
     suspend fun scanVault(): Int = withContext(Dispatchers.IO) {
+        val requestedAt = System.nanoTime()
+        writeMutex.withLock {
+            val signature = mappingStore.vaultPath() + mappingStore.load().toString()
+            // Startup, widget refresh and a resync worker can request the same scan together.
+            if (lastScanFinishedAt >= requestedAt && signature == lastScanSignature) lastScanCount
+            else scanVaultLocked().also {
+                lastScanCount = it
+                lastScanSignature = signature
+                lastScanFinishedAt = System.nanoTime()
+            }
+        }
+    }
+
+    private suspend fun scanVaultLocked(): Int {
         val root = File(mappingStore.vaultPath())
-        if (!root.isDirectory) return@withContext 0
+        if (!root.isDirectory) return 0
         val config = mappingStore.load()
         val tasks = root.walkTopDown()
             .onEnter { it == root || !it.name.startsWith(".") }
@@ -83,7 +100,7 @@ class VaultRepository(
         } else {
             dao.deleteAll()
         }
-        tasks.size
+        return tasks.size
     }
 
     suspend fun save(task: TaskRecord): TaskRecord = withContext(Dispatchers.IO) {
@@ -116,6 +133,10 @@ class VaultRepository(
     }
 
     suspend fun create(draft: QuickAddDraft, reminders: List<ReminderSpec> = emptyList()): TaskRecord = withContext(Dispatchers.IO) {
+        writeMutex.withLock { createTaskLocked(draft, reminders) }
+    }
+
+    private suspend fun createTaskLocked(draft: QuickAddDraft, reminders: List<ReminderSpec>): TaskRecord {
         val root = File(mappingStore.vaultPath())
         val config = mappingStore.load()
         val title = draft.title.trim().ifBlank { "New task" }
@@ -165,7 +186,7 @@ class VaultRepository(
         atomicWrite(file, parser.render(task, config))
         val parsed = parser.parse(file, root, config) ?: task
         dao.upsert(parsed.toEntity())
-        parsed
+        return parsed
     }
 
     private fun ReminderSpec.withDefaultAlert(alert: ReminderAlert): ReminderSpec {
@@ -205,11 +226,13 @@ class VaultRepository(
     }
 
     suspend fun delete(task: TaskRecord) = withContext(Dispatchers.IO) {
-        val file = File(task.path)
-        if (file.exists()) {
-            check(file.delete()) { "Could not delete ${file.absolutePath}" }
+        writeMutex.withLock {
+            val file = File(task.path)
+            if (file.exists()) {
+                check(file.delete()) { "Could not delete ${file.absolutePath}" }
+            }
+            dao.deleteById(task.id)
         }
-        dao.deleteById(task.id)
     }
 
     private fun atomicWrite(file: File, text: String) {

@@ -45,3 +45,11 @@ With TaskNotes desktop 4.14.7 or later, reminder links, Dismiss, and Complete sy
 Add **TaskNotes Agenda** from your launcher widget picker. It shows Today, the next 14 days, and the previous 14 days in one scrollable list. Recurring occurrences and completed history are included; skipped instances are hidden. Tap an event to edit it, or use the refresh button to rescan the vault. The widget updates when tasks change and periodically in the background, and can be resized.
 
 The agenda header **+** button opens the same full Quick Add dialog as a popup over your home screen. Create returns to the widget; Edit saves and opens the task editor.
+
+## Reminder reliability
+
+Times show both AM/PM and 24-hour notation. The time picker has an explicit AM/PM selector. Quick Add and changes to scheduled/due times warn before saving an explicit time that has already passed; historical events can still be saved deliberately.
+
+Recurring RRULE tasks arm the next occurrence of each relative reminder, including reminders before and after the event, completed/skipped-instance exclusions, and due-date offsets. Delivery advances the series alarm without requiring the task to be completed. Completion-anchored tasks keep their current date until completion.
+
+Reminders are stored in a durable queue with one system alarm for the next delivery. Simultaneous reminders are drained together; scans preserve snoozes and refresh the queue atomically. Full-screen/video alarms use Android alarm-clock scheduling when exact-alarm access is available. Widget refresh, reboot, app update, clock/timezone changes, and granting exact-alarm access refresh scheduling. Background vault scans run every 15 minutes, subject to Android background-work scheduling; newly synced PC events must reach the phone and be scanned before their reminder time. Open the app or use Scan/widget refresh after syncing an imminent event.

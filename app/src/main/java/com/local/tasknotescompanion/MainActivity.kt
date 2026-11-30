@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -100,6 +101,8 @@ import com.local.tasknotescompanion.domain.editorReminderOverlay
 import com.local.tasknotescompanion.domain.editSharedOverlay
 import com.local.tasknotescompanion.domain.withReminderOverlay
 import com.local.tasknotescompanion.notifications.ReminderScheduler
+import com.local.tasknotescompanion.domain.formatReminderTime
+import com.local.tasknotescompanion.domain.pastExplicitTimes
 import com.local.tasknotescompanion.quickadd.QuickAddDateTarget
 import com.local.tasknotescompanion.quickadd.QuickAddDraft
 import com.local.tasknotescompanion.quickadd.QuickAddParser
@@ -603,6 +606,7 @@ internal fun QuickAddDialog(
     var removedContexts by remember { mutableStateOf(setOf<String>()) }
     var dateRemoved by remember { mutableStateOf(false) }
     var timeRemoved by remember { mutableStateOf(false) }
+    var pendingPastTimeCreate by remember { mutableStateOf<Boolean?>(null) }
     var priorityRemoved by remember { mutableStateOf(false) }
     var priorityOverride by rememberSaveable { mutableStateOf<String?>(null) }
     var phoneOnlyAlarm by rememberSaveable { mutableStateOf(false) }
@@ -693,6 +697,11 @@ internal fun QuickAddDialog(
         recurrenceAnchor = recurrenceSelection?.second,
     )
     val hasSingleDate = parsed.scheduled != null && parsed.due == null || parsed.due != null && parsed.scheduled == null
+    fun requestCreate(openEditor: Boolean) {
+        if (pastExplicitTimes(finalDraft.scheduled, finalDraft.scheduledTime, finalDraft.due, finalDraft.dueTime).isNotEmpty()) {
+            pendingPastTimeCreate = openEditor
+        } else onCreate(finalDraft, openEditor)
+    }
 
     Dialog(onDismissRequest = { if (!isSaving) onDismiss() }) {
         Surface(
@@ -710,6 +719,7 @@ internal fun QuickAddDialog(
                     value = rawText,
                     onValueChange = { rawText = it },
                     label = { Text("Quick add") },
+                    supportingText = { Text("Use AM/PM for clock times, for example today at 3:22pm (15:22).") },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -856,7 +866,7 @@ internal fun QuickAddDialog(
                         Text("Cancel", maxLines = 1)
                     }
                     OutlinedButton(
-                        onClick = { onCreate(finalDraft, true) },
+                        onClick = { requestCreate(true) },
                         enabled = finalDraft.title.isNotBlank() && !isSaving,
                     ) {
                         Icon(Icons.Default.Edit, null)
@@ -864,7 +874,7 @@ internal fun QuickAddDialog(
                         Text("Edit", maxLines = 1)
                     }
                     Button(
-                        onClick = { onCreate(finalDraft, false) },
+                        onClick = { requestCreate(false) },
                         enabled = finalDraft.title.isNotBlank() && !isSaving,
                     ) {
                         Icon(Icons.Default.Add, null)
@@ -874,6 +884,13 @@ internal fun QuickAddDialog(
                 }
             }
         }
+    }
+    pendingPastTimeCreate?.let { openEditor ->
+        PastReminderTimeDialog(
+            times = pastExplicitTimes(finalDraft.scheduled, finalDraft.scheduledTime, finalDraft.due, finalDraft.dueTime),
+            onDismiss = { pendingPastTimeCreate = null },
+            onSaveAnyway = { pendingPastTimeCreate = null; onCreate(finalDraft, openEditor) },
+        )
     }
 }
 
@@ -996,6 +1013,15 @@ private fun EditorScreen(
     var reminders by remember(task.id) { mutableStateOf(task.reminders) }
     var overlay by remember(task.id) { mutableStateOf(task.editorReminderOverlay()) }
     var overlayChanged by remember(task.id) { mutableStateOf(false) }
+    var confirmPastTime by remember(task.id) { mutableStateOf(false) }
+    fun save() {
+        onSave(task.copy(
+            title = title, body = body, status = status, priority = priority.ifBlank { null },
+            due = due, dueTime = dueTime, scheduled = scheduled, scheduledTime = scheduledTime,
+            tags = tags.split(" ", ",").map { it.trim() }.filter { it.isNotBlank() },
+            reminders = reminders,
+        ).withPhoneOnlyAlarm(phoneOnlyAlarm).let { if (overlayChanged) it.withReminderOverlay(overlay) else it })
+    }
     fun updateReminders(updated: List<ReminderSpec>) {
         val existingIds = reminders.map { it.id }.toSet()
         reminders = updated.map { if (it.id !in existingIds && it.alert == null) it.withAlert(overlay) else it }
@@ -1008,18 +1034,11 @@ private fun EditorScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     IconButton(onClick = {
-                        onSave(task.copy(
-                            title = title,
-                            body = body,
-                            status = status,
-                            priority = priority.ifBlank { null },
-                            due = due,
-                            dueTime = dueTime,
-                            scheduled = scheduled,
-                            scheduledTime = scheduledTime,
-                            tags = tags.split(" ", ",").map { it.trim() }.filter { it.isNotBlank() },
-                            reminders = reminders,
-                        ).withPhoneOnlyAlarm(phoneOnlyAlarm).let { if (overlayChanged) it.withReminderOverlay(overlay) else it })
+                        val changedTime = scheduled != task.scheduled || scheduledTime != task.scheduledTime ||
+                            due != task.due || dueTime != task.dueTime
+                        if (changedTime && pastExplicitTimes(scheduled, scheduledTime, due, dueTime).isNotEmpty()) {
+                            confirmPastTime = true
+                        } else save()
                     }) { Icon(Icons.Default.Save, "Save") }
                 },
             )
@@ -1135,6 +1154,13 @@ private fun EditorScreen(
             }
             item { Spacer(Modifier.height(24.dp)) }
         }
+    }
+    if (confirmPastTime) {
+        PastReminderTimeDialog(
+            times = pastExplicitTimes(scheduled, scheduledTime, due, dueTime),
+            onDismiss = { confirmPastTime = false },
+            onSaveAnyway = { confirmPastTime = false; save() },
+        )
     }
 }
 
@@ -1467,7 +1493,18 @@ private fun Duration.toHumanValue(): String {
 private enum class DateEditorField { SCHEDULED, DUE }
 
 private fun formatDateWithTime(date: LocalDate, time: LocalTime?): String {
-    return if (time == null) date.toString() else "$date ${time.withSecond(0).withNano(0)}"
+    return if (time == null) date.toString() else "$date ${formatReminderTime(time)}"
+}
+
+@Composable
+private fun PastReminderTimeDialog(times: List<String>, onDismiss: () -> Unit, onSaveAnyway: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("This time has already passed") },
+        text = { Text(times.joinToString("\n") + "\n\nIts at-time reminder will not fire. Check AM/PM and the date, or save it as a past event.") },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Check time") } },
+        dismissButton = { TextButton(onClick = onSaveAnyway) { Text("Save anyway") } },
+    )
 }
 
 private fun buildQuickAddRecurrence(
@@ -1548,7 +1585,7 @@ private fun InlineTimePicker(
             enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Text(value.toString())
+            Text(formatReminderTime(value))
         }
     }
     if (open) {
@@ -1575,7 +1612,7 @@ private fun ClockTimePickerDialog(
     val state = rememberTimePickerState(
         initialHour = initialTime.hour,
         initialMinute = initialTime.minute,
-        is24Hour = true,
+        is24Hour = false,
     )
     var textEntry by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss) {
@@ -1591,8 +1628,8 @@ private fun ClockTimePickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        "%02d:%02d".format(state.hour, state.minute),
-                        style = MaterialTheme.typography.displayMedium,
+                        formatReminderTime(LocalTime.of(state.hour, state.minute)),
+                        style = MaterialTheme.typography.headlineSmall,
                     )
                 }
                 if (textEntry) {

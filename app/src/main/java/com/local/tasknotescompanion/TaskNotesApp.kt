@@ -111,7 +111,7 @@ class TaskNotesApp : Application() {
     }
 
     private fun scheduleBackgroundScan() {
-        val request = PeriodicWorkRequestBuilder<VaultScanWorker>(30, TimeUnit.MINUTES).build()
+        val request = PeriodicWorkRequestBuilder<VaultScanWorker>(15, TimeUnit.MINUTES).build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork(
             "vault_scan",
             ExistingPeriodicWorkPolicy.UPDATE,

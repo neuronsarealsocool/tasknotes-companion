@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.net.Uri
 import android.util.Log
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -27,6 +28,8 @@ import com.local.tasknotescompanion.domain.reminderDismissedThrough
 import com.local.tasknotescompanion.domain.TaskRecord
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -43,30 +46,56 @@ class ReminderScheduler(
     private val preferencesStore: NotificationPreferencesStore,
     private val resolver: ReminderResolver = ReminderResolver(),
 ) {
+    private val schedulingMutex = Mutex()
     private val alarmManager: AlarmManager
         get() = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
 
     suspend fun rescheduleTask(task: TaskRecord) = withContext(Dispatchers.IO) {
-        cancelTask(task.id)
-        val prefs = preferencesStore.load()
-        val rows = resolver.resolve(task, prefs)
-            .mapNotNull { it.nextRepeatOccurrenceIfNeeded(dismissedThrough = task.reminderDismissedThrough) }
-            .filter { it.isSchedulable() && it.triggerAt.toMillis() > task.reminderDismissedThrough }
-            .map { it.toEntity("task") }
+        schedulingMutex.withLock { rescheduleTaskLocked(task) }
+    }
+
+    private suspend fun rescheduleTaskLocked(task: TaskRecord, arm: Boolean = true) {
+        cancelTaskLocked(task.id, includeSnoozes = false)
+        val rows = resolveRows(task)
         scheduledDao.insertAll(rows)
-        rows.forEach(::scheduleRow)
+        if (arm) armNextAlarmLocked()
         Log.i(TAG, "Scheduled ${rows.size} reminders for ${task.id}")
     }
 
+    private fun resolveRows(task: TaskRecord): List<ScheduledNotificationEntity> =
+        resolver.resolveUpcoming(task, preferencesStore.load())
+            .mapNotNull { it.nextRepeatOccurrenceIfNeeded(dismissedThrough = task.reminderDismissedThrough) }
+            .filter { it.isSchedulable() && it.triggerAt.toMillis() > task.reminderDismissedThrough }
+            .map { it.toEntity("task") }
+
     suspend fun cancelTask(taskId: String) = withContext(Dispatchers.IO) {
-        scheduledDao.byTask(taskId).forEach(::cancelRow)
-        scheduledDao.deleteByTask(taskId)
+        schedulingMutex.withLock { cancelTaskLocked(taskId); armNextAlarmLocked() }
+    }
+
+    private suspend fun cancelTaskLocked(taskId: String, includeSnoozes: Boolean = true) {
+        scheduledDao.byTask(taskId).filter { includeSnoozes || it.kind != "snooze" }.forEach {
+            cancelRow(it)
+        }
+        if (includeSnoozes) scheduledDao.deleteByTask(taskId) else scheduledDao.deleteTaskReminders(taskId)
     }
 
     suspend fun rescheduleAll(tasks: List<TaskRecord>) = withContext(Dispatchers.IO) {
-        scheduledDao.all().forEach(::cancelRow)
-        scheduledDao.deleteAll()
-        tasks.forEach { rescheduleTask(it) }
+        schedulingMutex.withLock {
+            // Keep snoozes when a vault scan rebuilds the ordinary task reminders.
+            val supplied = tasks.associateBy { it.id }
+            val current = taskDao.snapshot().map { row ->
+                supplied[row.id]?.takeIf { it.modifiedAt == row.modifiedAt } ?: row.toRecord()
+            }
+            val rows = current.flatMap { resolveRows(it) }
+            val currentIds = current.map { it.id }.toSet()
+            scheduledDao.all().forEach {
+                cancelRow(it)
+                if (it.kind == "snooze" && it.taskId !in currentIds) scheduledDao.deleteById(it.id)
+            }
+            scheduledDao.replaceOrdinaryReminders(rows)
+            armNextAlarmLocked()
+            Log.i(TAG, "Rebuilt reminder queue: ${rows.size} reminders for ${current.size} tasks")
+        }
     }
 
     suspend fun scheduleSnooze(task: TaskRecord, minutes: Long, label: String) = withContext(Dispatchers.IO) {
@@ -77,7 +106,7 @@ class ReminderScheduler(
         }
         val alert = task.alarmAlert(null)
         val row = ScheduledNotificationEntity(
-            id = "snooze_${task.id}_${System.currentTimeMillis()}",
+            id = "queue:snooze:${task.id}:${System.currentTimeMillis()}",
             taskId = task.id,
             taskPath = task.path,
             taskTitle = task.title,
@@ -97,73 +126,39 @@ class ReminderScheduler(
             alertAudioUntil = alert?.audioUntil,
             alertAllowOverlay = alert?.allowOverlay ?: false,
         )
-        scheduledDao.insertAll(listOf(row))
-        scheduleRow(row)
-    }
-
-    suspend fun showScheduledNotification(scheduleId: String) {
-        val row = scheduledDao.findById(scheduleId)
-        if (row == null) {
-            Log.w(TAG, "No scheduled notification row for $scheduleId")
-            return
-        }
-        scheduledDao.deleteById(scheduleId)
-        Log.i(TAG, "Showing notification $scheduleId for ${row.taskId}")
-        showTaskNotification(row)
-        if (row.hasRichAlert()) {
-            showRichReminder(row)
+        schedulingMutex.withLock {
+            scheduledDao.insertAll(listOf(row))
+            armNextAlarmLocked()
         }
     }
 
-    fun showAlarmNotification(intent: Intent) {
-        val scheduleId = intent.getStringExtra(EXTRA_SCHEDULE_ID) ?: return
-        val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return
-        val taskPath = intent.getStringExtra(EXTRA_TASK_PATH) ?: ""
-        val taskTitle = intent.getStringExtra(EXTRA_TASK_TITLE) ?: "Task reminder"
-        val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: scheduleId
-        val kind = intent.getStringExtra(EXTRA_KIND) ?: "reminder"
-        val description = intent.getStringExtra(EXTRA_DESCRIPTION)
-        val triggerAtMillis = intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, System.currentTimeMillis())
-        val repeatEveryMillis = intent.getLongExtra(EXTRA_REPEAT_EVERY_MILLIS, 0L).takeIf { it > 0L }
-        val repeatUntilCompleted = intent.getBooleanExtra(EXTRA_REPEAT_UNTIL_COMPLETED, false)
-        val repeatWindows = intent.getStringExtra(EXTRA_REPEAT_WINDOWS)
-        val alertStyle = intent.getStringExtra(EXTRA_ALERT_STYLE)
-        val alertNote = intent.getStringExtra(EXTRA_ALERT_NOTE)
-        val alertImage = intent.getStringExtra(EXTRA_ALERT_IMAGE)
-        val alertVideo = intent.getStringExtra(EXTRA_ALERT_VIDEO)
-        val alertAudio = intent.getStringExtra(EXTRA_ALERT_AUDIO)
-        val alertAudioLoop = intent.getBooleanExtra(EXTRA_ALERT_AUDIO_LOOP, true)
-        val alertAudioUntil = intent.getStringExtra(EXTRA_ALERT_AUDIO_UNTIL)
-        val alertAllowOverlay = intent.getBooleanExtra(EXTRA_ALERT_ALLOW_OVERLAY, false)
-        Log.i(TAG, "Showing notification $scheduleId for $taskId")
-        val row = ScheduledNotificationEntity(
-            id = scheduleId,
-            taskId = taskId,
-            taskPath = taskPath,
-            taskTitle = taskTitle,
-            reminderId = reminderId,
-            triggerAtMillis = triggerAtMillis,
-            kind = kind,
-            description = description,
-            repeatEveryMillis = repeatEveryMillis,
-            repeatUntilCompleted = repeatUntilCompleted,
-            repeatWindows = repeatWindows,
-            alertStyle = alertStyle,
-            alertNote = alertNote,
-            alertImage = alertImage,
-            alertVideo = alertVideo,
-            alertAudio = alertAudio,
-            alertAudioLoop = alertAudioLoop,
-            alertAudioUntil = alertAudioUntil,
-            alertAllowOverlay = alertAllowOverlay,
-        )
-        showTaskNotification(row)
-        if (row.hasRichAlert()) {
-            showRichReminder(row)
+    suspend fun showAlarmNotification(intent: Intent) = withContext(Dispatchers.IO) {
+        schedulingMutex.withLock {
+            val id = intent.getStringExtra(EXTRA_SCHEDULE_ID) ?: return@withLock
+            val stored = scheduledDao.findById(id)
+            if (stored == null || stored.triggerAtMillis != intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, 0L)) {
+                Log.i(TAG, "Ignored obsolete delivery $id")
+                armNextAlarmLocked()
+                return@withLock
+            }
+            // Drain simultaneous alarms in this wake-up; a second idle alarm can be throttled.
+            var row: ScheduledNotificationEntity? = stored
+            try {
+                while (row != null) {
+                    val delivered = row
+                    Log.i(TAG, "Showing notification ${delivered.id} at ${System.currentTimeMillis()}")
+                    runCatching {
+                        showTaskNotification(delivered)
+                        if (delivered.hasRichAlert()) showRichReminder(delivered)
+                    }.onFailure { Log.e(TAG, "Could not display ${delivered.id}", it) }
+                    advanceDeliveredLocked(Intent().putReminderExtras(delivered))
+                    row = scheduledDao.next()?.takeIf { it.triggerAtMillis <= System.currentTimeMillis() }
+                }
+            } finally { armNextAlarmLocked() }
         }
     }
 
-    suspend fun scheduleNextRepeatIfNeeded(intent: Intent) = withContext(Dispatchers.IO) {
+    private suspend fun scheduleNextRepeatIfNeeded(intent: Intent) = withContext(Dispatchers.IO) {
         val repeatEveryMillis = intent.getLongExtra(EXTRA_REPEAT_EVERY_MILLIS, 0L).takeIf { it > 0L } ?: return@withContext
         if (!intent.getBooleanExtra(EXTRA_REPEAT_UNTIL_COMPLETED, false)) return@withContext
         val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return@withContext
@@ -182,7 +177,7 @@ class ReminderScheduler(
         )
         val reminderId = intent.getStringExtra(EXTRA_REMINDER_ID) ?: "repeat"
         val nextRow = ScheduledNotificationEntity(
-            id = "${taskId}_${reminderId}_repeat_$nextAt".replace(Regex("[^A-Za-z0-9_\\-]"), "_"),
+            id = "queue:${taskId.length}:$taskId:$reminderId:repeat:$nextAt",
             taskId = task.id,
             taskPath = task.path,
             taskTitle = task.title,
@@ -203,8 +198,31 @@ class ReminderScheduler(
             alertAllowOverlay = intent.getBooleanExtra(EXTRA_ALERT_ALLOW_OVERLAY, false),
         )
         scheduledDao.insertAll(listOf(nextRow))
-        scheduleRow(nextRow)
         Log.i(TAG, "Scheduled repeat reminder ${nextRow.id} at $nextAt")
+    }
+
+    suspend fun onReminderDelivered(intent: Intent) = withContext(Dispatchers.IO) {
+        val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return@withContext
+        val scheduleId = intent.getStringExtra(EXTRA_SCHEDULE_ID) ?: return@withContext
+        schedulingMutex.withLock {
+            // The receiver and rich service can both acknowledge the same delivery.
+            val stored = scheduledDao.findById(scheduleId) ?: return@withLock
+            if (stored.triggerAtMillis != intent.getLongExtra(EXTRA_TRIGGER_AT_MILLIS, 0L)) return@withLock
+            advanceDeliveredLocked(intent)
+            armNextAlarmLocked()
+        }
+    }
+
+    private suspend fun advanceDeliveredLocked(intent: Intent) {
+        val scheduleId = intent.getStringExtra(EXTRA_SCHEDULE_ID) ?: return
+        val taskId = intent.getStringExtra(EXTRA_TASK_ID) ?: return
+        scheduledDao.deleteById(scheduleId)
+        val task = taskDao.findById(taskId)?.toRecord()
+        if (task?.recurrence?.rrule != null && !task.isDone) {
+            rescheduleTaskLocked(task, arm = false)
+        } else {
+            scheduleNextRepeatIfNeeded(intent)
+        }
     }
 
     fun showDailySummary(today: Int, overdue: Int, upcoming: Int) {
@@ -314,12 +332,21 @@ class ReminderScheduler(
         )
     }
 
-    private fun scheduleRow(row: ScheduledNotificationEntity) {
+    private fun queueIntent() = Intent(context, ReminderReceiver::class.java)
+        .setAction(ACTION_SHOW).setData(Uri.parse("tasknotes://reminders/next"))
+
+    private suspend fun armNextAlarmLocked() {
+        val row = scheduledDao.next()
+        if (row == null) {
+            PendingIntent.getBroadcast(context, NEXT_ALARM_REQUEST, queueIntent(),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)?.let { alarmManager.cancel(it) }
+            return
+        }
+        // One system alarm drives the durable queue, regardless of calendar size.
         val pendingIntent = PendingIntent.getBroadcast(
             context,
-            row.id.hashCode(),
-            Intent(context, ReminderReceiver::class.java)
-                .setAction(ACTION_SHOW)
+            NEXT_ALARM_REQUEST,
+            queueIntent()
                 .putExtra(EXTRA_SCHEDULE_ID, row.id)
                 .putExtra(EXTRA_TASK_ID, row.taskId)
                 .putExtra(EXTRA_TASK_PATH, row.taskPath)
@@ -337,20 +364,22 @@ class ReminderScheduler(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
             alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, row.triggerAtMillis, pendingIntent)
             Log.i(TAG, "Scheduled inexact reminder ${row.id} at ${row.triggerAtMillis}")
+        } else if (row.hasRichAlert()) {
+            val showTask = PendingIntent.getActivity(context, NEXT_ALARM_REQUEST,
+                Intent(context, MainActivity::class.java).setAction(ACTION_OPEN_TASK)
+                    .putExtra(EXTRA_TASK_ID, row.taskId).putExtra(EXTRA_TASK_PATH, row.taskPath),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            alarmManager.setAlarmClock(AlarmManager.AlarmClockInfo(row.triggerAtMillis, showTask), pendingIntent)
+            Log.i(TAG, "Armed next overlay alarm ${row.id} at ${row.triggerAtMillis}")
         } else {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, row.triggerAtMillis, pendingIntent)
             Log.i(TAG, "Scheduled exact reminder ${row.id} at ${row.triggerAtMillis}")
         }
     }
 
-    private fun scheduleRichActivityRow(row: ScheduledNotificationEntity) {
-        val pendingIntent = richAlarmServicePendingIntent(row, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
-        val alarmInfo = AlarmManager.AlarmClockInfo(row.triggerAtMillis, pendingIntent)
-        alarmManager.setAlarmClock(alarmInfo, pendingIntent)
-        Log.i(TAG, "Scheduled rich full-screen reminder ${row.id} at ${row.triggerAtMillis}")
-    }
-
     private fun cancelRow(row: ScheduledNotificationEntity) {
+        // Per-row PendingIntents only existed before the durable queue migration.
+        if (row.id.startsWith("queue:")) return
         val broadcastIntent = PendingIntent.getBroadcast(
             context,
             row.id.hashCode(),
@@ -383,7 +412,7 @@ class ReminderScheduler(
 
     private fun ResolvedReminder.toEntity(kind: String): ScheduledNotificationEntity {
         return ScheduledNotificationEntity(
-            id = "${taskId}_${id}".replace(Regex("[^A-Za-z0-9_\\-]"), "_"),
+            id = "queue:${taskId.length}:$taskId:$id",
             taskId = taskId,
             taskPath = taskPath,
             taskTitle = taskTitle,
@@ -562,6 +591,7 @@ class ReminderScheduler(
         const val TOMORROW_MINUTES = -1L
         private const val RICH_STATUS_TIMEOUT_MS = 5_000L
         private const val DAILY_SUMMARY_ID = 710100
+        private const val NEXT_ALARM_REQUEST = 710101
         private const val TAG = "TaskNotesReminder"
     }
 }

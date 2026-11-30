@@ -14,17 +14,17 @@ class ReminderReceiver : BroadcastReceiver() {
         val app = context.applicationContext as TaskNotesApp
         if (intent.action == ReminderScheduler.ACTION_SHOW) {
             Log.i(TAG, "Received ${intent.action}")
-            app.reminderScheduler.showAlarmNotification(intent)
-            intent.getStringExtra(ReminderScheduler.EXTRA_SCHEDULE_ID)?.let { scheduleId ->
-                Thread {
+            val pending = goAsync()
+            Thread {
+                try {
                     runBlocking(Dispatchers.IO) {
-                        runCatching { app.reminderScheduler.scheduleNextRepeatIfNeeded(intent) }
-                            .onFailure { Log.e(TAG, "Failed to schedule repeat reminder", it) }
-                        runCatching { app.database.scheduledNotificationDao().deleteById(scheduleId) }
-                            .onFailure { Log.e(TAG, "Failed to delete delivered reminder", it) }
+                        runCatching { app.reminderScheduler.showAlarmNotification(intent) }
+                            .onFailure { Log.e(TAG, "Failed to show reminder", it) }
+                        runCatching { app.reminderScheduler.onReminderDelivered(intent) }
+                            .onFailure { Log.e(TAG, "Failed to advance delivered reminder", it) }
                     }
-                }.start()
-            }
+                } finally { pending.finish() }
+            }.start()
             return
         }
         val pending = goAsync()
